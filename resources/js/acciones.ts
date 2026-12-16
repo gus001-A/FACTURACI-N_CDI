@@ -1,15 +1,29 @@
 import { router } from '@inertiajs/vue3';
 import { alerta } from './alerta';
+import { avanceCarga, cerrarCarga, fallarCarga, iniciarCarga, terminarCarga } from './carga';
+
+const archivosDe = (d: any): File[] => Object.values(d ?? {}).flatMap((v: any) => (v instanceof File ? [v] : Array.isArray(v) ? v.filter((x) => x instanceof File) : []));
 
 /** Envía un formulario de Inertia mostrando los errores de validación como alerta con la lista de campos. */
 export function enviar(form: any, metodo: 'post' | 'put' | 'delete', url: string, o: { archivos?: boolean; exito?: () => void; transformar?: (d: any) => any } = {}) {
     if (o.transformar) form.transform(o.transformar);
+    // Solo se muestra el modal de carga cuando de verdad viajan archivos
+    const archivos = o.archivos ? archivosDe(o.transformar ? o.transformar(form.data()) : form.data()) : [];
     form.submit(metodo, url, {
         forceFormData: !!o.archivos,
         preserveScroll: true,
         preserveState: true,
-        onError: (e: Record<string, string>) => alerta.errores(e),
-        onSuccess: () => o.exito?.(),
+        onStart: () => archivos.length && iniciarCarga('Guardando con archivos', archivos),
+        onProgress: (p: any) => archivos.length && p?.percentage !== undefined && avanceCarga(p.percentage),
+        onError: (e: Record<string, string>) => {
+            if (archivos.length) cerrarCarga();
+            alerta.errores(e);
+        },
+        onSuccess: () => {
+            if (archivos.length) terminarCarga('Guardado correctamente');
+            o.exito?.();
+        },
+        onCancel: () => archivos.length && fallarCarga('Se canceló el envío.'),
     });
 }
 

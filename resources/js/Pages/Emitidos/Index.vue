@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { router, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
@@ -7,7 +8,7 @@ import InputText from 'primevue/inputtext';
 import Textarea from 'primevue/textarea';
 import {
     AlertTriangle, FileSearch, HandCoins, Ban, Banknote, CalendarDays, CheckCircle2, CircleSlash, CloudUpload, Download, FileArchive, FileCode2, FileText, FolderArchive, History, Landmark, Link2, ListChecks,
-    LoaderCircle, Mail, MailCheck, ReceiptText, RotateCcw, Save, Search, Send, Sparkles, Trash2, Undo2, Upload, Wallet, X, XCircle,
+    BadgeCheck, CircleDashed, FlaskConical, Layers, LoaderCircle, Mail, MailCheck, MailWarning, ReceiptText, RotateCcw, Save, Search, Send, Sparkles, Trash2, Undo2, Upload, Wallet, X, XCircle,
 } from '@lucide/vue';
 import PageHeader from '@/Components/PageHeader.vue';
 import TablaApp, { type Col } from '@/Components/TablaApp.vue';
@@ -66,17 +67,32 @@ const page = usePage<any>();
 const ultimaCarga = computed<number | null>(() => page.props.flash?.carga_emitidos ?? null);
 const deLaCarga = computed(() => props.cfdis.filter((c) => ultimaCarga.value && c.carga_id === ultimaCarga.value).length);
 
+// ===== Vistas rápidas: qué quieres ver de un vistazo =====
+type Vista = 'todas' | 'vigentes' | 'cobrar' | 'cobradas' | 'sin_enviar' | 'canceladas' | 'pruebas';
+const vistaRapida = ref<Vista>('todas');
+const VISTAS: { k: Vista; t: string; ayuda: string; icono: any; color: string; prueba: (c: Cfdi) => boolean }[] = [
+    { k: 'todas', t: 'Todas', ayuda: 'Todos los CFDI del periodo', icono: Layers, color: 'v', prueba: () => true },
+    { k: 'vigentes', t: 'Vigentes', ayuda: 'Válidos ante el SAT', icono: BadgeCheck, color: 'ok', prueba: (c) => c.estado === 'vigente' },
+    { k: 'cobrar', t: 'Por cobrar', ayuda: 'Facturas a crédito (PPD) con saldo pendiente', icono: Wallet, color: 'bad', prueba: (c) => c.estado === 'vigente' && c.saldo > 0 },
+    { k: 'cobradas', t: 'Pagadas', ayuda: 'Pagadas en una exhibición o ya cobradas con complemento', icono: HandCoins, color: 'teal', prueba: (c) => c.estado === 'vigente' && ['Pagada (PUE)', 'Cobrada'].includes(c.cobro_estado) },
+    { k: 'sin_enviar', t: 'Sin enviar', ayuda: 'Vigentes que aún no se mandan al cliente por correo', icono: MailWarning, color: 'warn', prueba: (c) => c.estado === 'vigente' && !c.enviado_at },
+    { k: 'canceladas', t: 'Canceladas', ayuda: 'Canceladas o en proceso de cancelación', icono: Ban, color: 'gris', prueba: (c) => c.estado !== 'vigente' },
+    { k: 'pruebas', t: 'De prueba', ayuda: 'Timbradas en modo de pruebas, sin validez fiscal', icono: FlaskConical, color: 'rosa', prueba: (c) => !!c.prueba },
+];
+const cuentaVista = computed(() => Object.fromEntries(VISTAS.map((v) => [v.k, props.cfdis.filter(v.prueba).length])) as Record<Vista, number>);
+const filasVistas = computed(() => props.cfdis.filter(VISTAS.find((v) => v.k === vistaRapida.value)!.prueba));
+watch(() => props.cfdis, () => { if (!cuentaVista.value[vistaRapida.value]) vistaRapida.value = 'todas'; });
+
 // ===== Tabla y selección =====
 const columnas: Col[] = [
     { key: 'sel', label: '', filtro: false, ancho: '42px' },
-    { key: 'folio', label: 'Folio', tipo: 'mono', ancho: '110px' },
-    { key: 'fecha', label: 'Fecha', tipo: 'fecha', ancho: '98px' },
-    { key: 'receptor_nombre', label: 'Receptor', valor: (c: Cfdi) => `${c.receptor_nombre} ${c.receptor_rfc}`, ancho: '230px' },
-    { key: 'uuid', label: 'UUID', tipo: 'mono', ancho: '120px' },
-    { key: 'tipo_txt', label: 'Tipo', filtro: 'lista', ancho: '110px' },
-    { key: 'estado_txt', label: 'Estado', filtro: 'lista', ancho: '130px' },
-    { key: 'metodo_pago', label: 'Método', valor: (c: Cfdi) => c.metodo_pago ?? '—', filtro: 'lista', ancho: '90px' },
-    { key: 'total', label: 'Total', tipo: 'numero', alinear: 'right', filtro: false, ancho: '125px' },
+    { key: 'folio', label: 'Folio', valor: (c: Cfdi) => `${c.folio} ${c.uuid}`, ancho: '112px' },
+    { key: 'fecha', label: 'Emitida', tipo: 'fecha', ancho: '100px' },
+    { key: 'receptor_nombre', label: 'Cliente', valor: (c: Cfdi) => `${c.receptor_nombre} ${c.receptor_rfc}`, ancho: '240px' },
+    { key: 'tipo_txt', label: 'Tipo', filtro: 'lista', ancho: '96px' },
+    { key: 'estado_txt', label: 'Estado', filtro: 'lista', ancho: '118px' },
+    { key: 'metodo_pago', label: 'Pago', valor: (c: Cfdi) => (c.metodo_pago === 'PPD' ? 'A crédito (PPD)' : c.metodo_pago === 'PUE' ? 'De contado (PUE)' : '—'), filtro: 'lista', ancho: '112px' },
+    { key: 'total', label: 'Total', tipo: 'numero', alinear: 'right', filtro: false, ancho: '112px' },
     { key: 'cobro_estado', label: 'Cobro', filtro: 'lista', ancho: '135px' },
 ];
 const TIPO: Record<string, string> = { I: 'ing', E: 'egr', P: 'pag', N: 'nom', T: 'tra' };
@@ -178,9 +194,9 @@ async function validar() {
     try {
         const datos = new FormData();
         archivos.value.forEach((f) => datos.append('archivos[]', f));
-        const r = await fetch('/emitidos/previsualizar', { method: 'POST', body: datos, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf() } });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return (errorCarga.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${r.status}`);
+        const { ok, status, json: j } = await subir('/emitidos/previsualizar', datos);
+        if ((j as any)?.cancelada) return;
+        if (!ok) return (errorCarga.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${status}`);
         vista.value = j;
         verSituacion.value = 'todas';
     } catch {
@@ -315,6 +331,19 @@ function historial(c: Cfdi) {
     traza.value = c;
     modalTraza.value = true;
 }
+/** Ciclo de vida de la factura, para leerlo de un vistazo en el detalle. */
+const ciclo = computed(() => {
+    const d = det.value;
+    if (!d) return [];
+    const cobro = d.tipo !== 'I' ? null : d.metodo_pago === 'PUE' ? { ok: true, sub: 'Pagada en una sola exhibición' }
+        : d.saldo <= 0 ? { ok: true, sub: 'Cobrada con complemento de pago' } : { ok: false, sub: d.pagado ? `Saldo ${dinero(d.saldo, d.moneda)}` : 'Sin pagos registrados' };
+    return [
+        { t: 'Timbrada', ok: true, sub: d.fecha_timbrado ? fecha(d.fecha_timbrado) : fecha(d.fecha), icono: BadgeCheck },
+        { t: d.estado === 'cancelado' ? 'Cancelada' : d.estado === 'en_proceso' ? 'Cancelación en proceso' : 'Vigente', ok: d.estado === 'vigente', mal: d.estado !== 'vigente', sub: d.estado === 'vigente' ? 'Válida ante el SAT' : d.cancelacion?.motivo ? `Motivo ${d.cancelacion.motivo}` : '', icono: d.estado === 'vigente' ? CheckCircle2 : XCircle },
+        { t: 'Enviada al cliente', ok: !!d.enviado_at, sub: d.enviado_at ? fecha(d.enviado_at) : 'Pendiente de enviar', icono: d.enviado_at ? MailCheck : Mail },
+        ...(cobro ? [{ t: cobro.ok ? 'Cobrada' : 'Por cobrar', ok: cobro.ok, sub: cobro.sub, icono: cobro.ok ? HandCoins : CircleDashed }] : []),
+    ];
+});
 function quitar(c: Cfdi) {
     eliminar(`/emitidos/${c.id}`, `el CFDI ${c.folio} de ${c.receptor_nombre}`, 'Se quita del registro (no lo cancela ante el SAT); queda en la bitácora y lo puedes volver a cargar con su XML.', () => (modalDet.value = false));
 }
@@ -325,7 +354,7 @@ const verXml = (c: { id: number }) => (enVisor.value = { tipo: 'emitido', id: c.
 </script>
 
 <template>
-    <div class="page">
+    <div class="page libre">
         <PageHeader titulo="Registro de CFDI" :desc="`Todos los CFDI emitidos por ${empresa.nombre_corto} (${empresa.rfc}). Carga los XML timbrados o el ZIP de la descarga masiva del SAT.`" :icono="ReceiptText">
             <Button severity="secondary" outlined @click="verCargas"><History :size="16" /> Historial de cargas</Button>
             <a :href="`/emitidos/exportar?periodo=${periodo}&buscar=${encodeURIComponent(buscar)}`"><Button severity="secondary" outlined :disabled="!cfdis.length"><Download :size="16" /> Excel</Button></a>
@@ -361,27 +390,38 @@ const verXml = (c: { id: number }) => (enVisor.value = { tipo: 'emitido', id: c.
 
         <div v-if="deLaCarga" class="banda nueva anim"><Sparkles :size="15" /> Se resaltan los {{ deLaCarga }} CFDI que agregó tu última carga en este periodo.</div>
 
-        <div class="lote anim" :class="{ activo: seleccion.size }">
-            <label class="todos"><input type="checkbox" :checked="todosVisibles" :disabled="!visibles.length" @change="alternarVisibles" /> Seleccionar los {{ visibles.length }} visibles</label>
-            <b v-if="seleccion.size">{{ seleccion.size }} seleccionado(s)</b>
-            <span style="flex: 1" />
-            <Button size="small" severity="secondary" outlined :disabled="!seleccion.size" @click="descargar('xml')"><FileCode2 :size="14" /> Descargar XML</Button>
-            <Button size="small" severity="secondary" outlined :disabled="!seleccion.size" @click="descargar('pdf')"><FileText :size="14" /> Descargar PDF</Button>
-            <Button size="small" severity="secondary" outlined :disabled="!seleccion.size" @click="descargar('ambos')"><FolderArchive :size="14" /> XML y PDF</Button>
-            <Button size="small" :disabled="!seleccion.size" @click="abrirCorreo(elegidos)"><Send :size="14" /> Enviar por correo</Button>
-            <Button v-if="seleccion.size" size="small" severity="secondary" text @click="seleccion = new Set()"><X :size="14" /> Limpiar</Button>
+        <div class="barra-t anim">
+        <nav class="vistas" aria-label="Vistas rápidas">
+            <button v-for="v in VISTAS" v-show="v.k === 'todas' || cuentaVista[v.k]" :key="v.k" type="button" class="vista-b" :class="[v.color, { on: vistaRapida === v.k }]"
+                :aria-pressed="vistaRapida === v.k" v-tooltip.top="v.ayuda" @click="vistaRapida = v.k">
+                <component :is="v.icono" :size="15" /> {{ v.t }} <span class="n">{{ cuentaVista[v.k] }}</span>
+            </button>
+        </nav>
+
+        <div class="lote" :class="{ activo: seleccion.size }">
+            <label class="todos" v-tooltip.top="'Marca facturas para descargarlas juntas o enviarlas por correo. Haz clic en una fila para ver su detalle.'"><input type="checkbox" :checked="todosVisibles" :disabled="!visibles.length" @change="alternarVisibles" />
+                <Transition name="aparece" mode="out-in"><b v-if="seleccion.size" :key="seleccion.size" class="cuenta-sel">{{ seleccion.size }} seleccionada(s)</b><span v-else>Seleccionar {{ visibles.length }}</span></Transition></label>
+            <Button size="small" severity="secondary" text :disabled="!seleccion.size" v-tooltip.top="'Descargar XML'" aria-label="Descargar XML" @click="descargar('xml')"><FileCode2 :size="15" /> XML</Button>
+            <Button size="small" severity="secondary" text :disabled="!seleccion.size" v-tooltip.top="'Descargar PDF'" aria-label="Descargar PDF" @click="descargar('pdf')"><FileText :size="15" /> PDF</Button>
+            <Button size="small" severity="secondary" text :disabled="!seleccion.size" v-tooltip.top="'XML y PDF en un ZIP'" aria-label="Descargar XML y PDF" @click="descargar('ambos')"><FolderArchive :size="15" /> Ambos</Button>
+            <Button size="small" :disabled="!seleccion.size" @click="abrirCorreo(elegidos)"><Send :size="14" /> Enviar</Button>
+            <Button v-if="seleccion.size" size="small" severity="secondary" text aria-label="Limpiar selección" @click="seleccion = new Set()"><X :size="14" /></Button>
+        </div>
         </div>
 
         <section class="panel tabla">
-            <TablaApp ref="tabla" :filas="cfdis" :columnas="columnas" fila-clic @fila="ver"
+            <TablaApp ref="tabla" :filas="filasVistas" :columnas="columnas" fila-clic @fila="ver"
                 :clase-fila="(c: Cfdi) => [c.estado === 'cancelado' ? 'cancelado' : '', ultimaCarga && c.carga_id === ultimaCarga ? 'recien' : '', seleccion.has(c.id) ? 'elegido' : ''].join(' ')"
-                :vacio="buscar ? `No hay CFDI que coincidan con «${buscar}».` : `No hay CFDI emitidos en ${nombrePeriodo(periodo).toLowerCase()}. Usa «Cargar XML» para registrarlos.`">
+                :vacio="vistaRapida !== 'todas' ? 'Ningún CFDI en esta vista.' : buscar ? `No hay CFDI que coincidan con «${buscar}».` : `No hay CFDI emitidos en ${nombrePeriodo(periodo).toLowerCase()}. Usa «Cargar XML» para registrarlos.`">
                 <template #sel="{ fila }"><input type="checkbox" class="chk" :checked="seleccion.has(fila.id)" :aria-label="`Seleccionar ${fila.folio}`" @click.stop @change="alternar(fila)" /></template>
-                <template #folio="{ fila }"><span class="folio">{{ fila.folio }}</span><span v-if="ultimaCarga && fila.carga_id === ultimaCarga" class="pill ok mini">Nuevo</span></template>
-                <template #receptor_nombre="{ fila }">
-                    <div class="cli"><b>{{ fila.receptor_nombre }}</b><small class="mono">{{ fila.receptor_rfc }}</small></div>
+                <template #folio="{ fila }">
+                    <div class="fol" v-tooltip.top="`UUID ${fila.uuid}`"><span class="folio">{{ fila.folio }}</span><span v-if="ultimaCarga && fila.carga_id === ultimaCarga" class="pill ok mini">Nuevo</span></div>
                 </template>
-                <template #uuid="{ fila }"><span class="mono uuid" v-tooltip.top="fila.uuid">{{ fila.uuid.slice(0, 8) }}…</span></template>
+                <template #fecha="{ fila }"><div class="cli"><b class="f-d">{{ fecha(fila.fecha.slice(0, 10)) }}</b><small>{{ fila.fecha.slice(11, 16) }} h</small></div></template>
+                <template #receptor_nombre="{ fila }">
+                    <div class="cli con-av"><span class="av" :class="TIPO[fila.tipo]">{{ fila.receptor_nombre.trim().slice(0, 1) }}</span><span><b>{{ fila.receptor_nombre }}</b><small class="mono">{{ fila.receptor_rfc }}</small></span></div>
+                </template>
+                <template #metodo_pago="{ fila }"><span v-if="fila.metodo_pago" class="met" :class="fila.metodo_pago">{{ fila.metodo_pago === 'PPD' ? 'A crédito' : 'De contado' }}<small>{{ fila.metodo_pago }}</small></span><span v-else class="muted">—</span></template>
                 <template #tipo_txt="{ fila }"><span class="tipo" :class="TIPO[fila.tipo]">{{ fila.tipo_txt }}</span></template>
                 <template #estado_txt="{ fila }">
                     <span class="pill" :class="ESTADO[fila.estado]">{{ fila.estado === 'en_proceso' ? 'En proceso' : fila.estado_txt }}</span>
@@ -474,6 +514,24 @@ const verXml = (c: { id: number }) => (enVisor.value = { tipo: 'emitido', id: c.
                 <span v-if="det.estado === 'cancelado'"><b>Cancelado</b> el {{ fecha(det.cancelacion?.cancelado ?? '') }} · motivo {{ det.cancelacion?.motivo }}<template v-if="det.cancelacion?.sustitucion"> · lo sustituye <span class="mono">{{ det.cancelacion.sustitucion }}</span></template><template v-if="det.cancelacion?.por"> · registró {{ det.cancelacion.por }}</template></span>
                 <span v-else><b>Cancelación en proceso</b> desde el {{ fecha(det.cancelacion?.solicitada ?? '') }} · motivo {{ det.cancelacion?.motivo }} · el receptor tiene 3 días hábiles para aceptarla o rechazarla.</span>
             </div>
+            <div class="heroe" :class="det.estado">
+                <div class="h-izq">
+                    <span class="tipo" :class="TIPO[det.tipo]">{{ det.tipo_txt }}</span>
+                    <b class="h-folio">{{ det.folio }}</b>
+                    <small class="mono">UUID {{ det.uuid }}</small>
+                </div>
+                <div class="h-der">
+                    <small>{{ det.tipo === 'P' ? 'Monto pagado' : 'Total' }}</small>
+                    <b :class="{ tachado: det.estado === 'cancelado' }">{{ dinero(det.tipo === 'P' ? det.pago_monto ?? 0 : det.total, det.moneda) }}</b>
+                    <span v-if="det.prueba" class="pill warn mini-p"><FlaskConical :size="11" /> Prueba · sin validez fiscal</span>
+                </div>
+            </div>
+            <ol class="ciclo">
+                <li v-for="(p, i) in ciclo" :key="p.t" :class="{ ok: p.ok, mal: p.mal }" :style="{ animationDelay: `${i * 80}ms` }">
+                    <span class="c-ico"><component :is="p.icono" :size="16" /></span>
+                    <span class="c-tx"><b>{{ p.t }}</b><small>{{ p.sub }}</small></span>
+                </li>
+            </ol>
             <div class="cajas">
                 <div class="caja">
                     <h4>Receptor (cliente)</h4>
@@ -690,8 +748,8 @@ const verXml = (c: { id: number }) => (enVisor.value = { tipo: 'emitido', id: c.
 .tipo.nom, .tipo.tra { background: var(--surface-3); color: var(--ink-2); }
 .mini-p { margin-left: 6px; font-size: 10px; padding: 0 6px; }
 .ico-banco, .ico-env { margin-left: 6px; color: var(--violeta); vertical-align: middle; }
-.acc { display: flex; gap: 6px; }
-.acc button, .acc a { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; border: 0; cursor: pointer; }
+.acc { display: flex; gap: 4px; }
+.acc button, .acc a { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; border: 0; cursor: pointer; }
 .acc .ver { background: var(--violeta-soft); color: var(--violeta); }
 .acc .pagar { background: var(--ok-soft); color: var(--ok); }
 .acc .xml { background: #e0f2fe; color: #0369a1; }
@@ -768,4 +826,69 @@ tr.deshecha td { opacity: .6; }
 .pdf-caja iframe { width: 100%; height: 100%; border: 0; display: block; }
 .pdf-cargando { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; color: #fff; font-size: 14px; }
 @media (max-width: 900px) { .cajas, .fila2, .opciones { grid-template-columns: 1fr; } }
+/* ===== Vistas rápidas, color y movimiento ===== */
+.barra-t { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.barra-t .lote { margin: 0 0 0 auto; padding: 4px 6px 4px 12px; }
+.tabla { min-height: max(460px, calc(100vh - 260px)); display: flex; flex-direction: column; }
+.vistas { display: flex; flex-wrap: wrap; gap: 6px; }
+.vista-b { --c: var(--violeta); --s: var(--violeta-soft); display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .2s; }
+.vista-b .lucide { color: var(--c); }
+.vista-b .n { min-width: 22px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--s); color: var(--c); font-size: 11.5px; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
+.vista-b:hover { border-color: var(--c); transform: translateY(-1px); box-shadow: 0 6px 16px -8px var(--c); }
+.vista-b.on { background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 70%, #ec4899)); border-color: transparent; color: #fff; box-shadow: 0 8px 18px -8px var(--c); }
+.vista-b.on .lucide { color: #fff; }
+.vista-b.on .n { background: rgba(255, 255, 255, .25); color: #fff; }
+.vista-b.ok { --c: #16a34a; --s: #e8f7ee; } .vista-b.bad { --c: #dc2626; --s: #fdecec; } .vista-b.teal { --c: #0d9488; --s: #e6f6f4; }
+.vista-b.warn { --c: #d97706; --s: #fff4e0; } .vista-b.gris { --c: #64748b; --s: #eef2f6; } .vista-b.rosa { --c: #db2777; --s: #fce7f3; }
+.pista { font-size: 12px; }
+.cuenta-sel { padding: 2px 10px; border-radius: 99px; background: var(--violeta); color: #fff !important; font-size: 12px; }
+.aparece-enter-active, .aparece-leave-active { transition: all .2s; }
+.aparece-enter-from, .aparece-leave-to { opacity: 0; transform: scale(.8); }
+.fol { display: flex; align-items: center; gap: 4px; }
+.folio { font-family: ui-monospace, monospace; font-size: 13px; color: #2a1f7a; }
+.f-d { font-weight: 600; }
+.con-av { flex-direction: row; align-items: center; gap: 9px; }
+.con-av > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.av { flex: 0 0 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-size: 12px; font-weight: 800; text-transform: uppercase; }
+.av.ing { background: linear-gradient(135deg, #dbeafe, #e0e7ff); color: #3730a3; } .av.egr { background: var(--bad-soft); color: var(--bad); } .av.pag { background: var(--ok-soft); color: var(--ok); }
+.av.nom, .av.tra { background: var(--surface-3); color: var(--ink-2); }
+.met { display: inline-flex; flex-direction: column; line-height: 1.2; font-size: 12.5px; font-weight: 600; }
+.met small { font-size: 10.5px; color: var(--ink-3); font-weight: 500; }
+.met.PPD { color: #b45309; } .met.PUE { color: #0f766e; }
+.tabla :deep(tbody tr) { animation: fila .35s ease both; }
+.tabla :deep(tbody tr:nth-child(2)) { animation-delay: .03s; } .tabla :deep(tbody tr:nth-child(3)) { animation-delay: .06s; } .tabla :deep(tbody tr:nth-child(4)) { animation-delay: .09s; }
+.tabla :deep(tbody tr:nth-child(5)) { animation-delay: .12s; } .tabla :deep(tbody tr:nth-child(n+6)) { animation-delay: .15s; }
+.tabla :deep(tbody tr td:first-child) { box-shadow: inset 3px 0 0 transparent; transition: box-shadow .2s; }
+.tabla :deep(tbody tr:hover td:first-child) { box-shadow: inset 3px 0 0 var(--violeta); }
+.acc button, .acc a { transition: transform .15s, filter .15s; }
+.acc button:hover, .acc a:hover { transform: translateY(-2px) scale(1.06); filter: saturate(1.4); }
+.heroe { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 16px; color: #fff;
+    background: linear-gradient(120deg, #6d5dfc, #a855f7, #ec4899, #6d5dfc); background-size: 300% 300%; animation: fondo 12s ease infinite; }
+.heroe.cancelado { background: linear-gradient(120deg, #64748b, #94a3b8); }
+.heroe.en_proceso { background: linear-gradient(120deg, #d97706, #f59e0b, #d97706); background-size: 300% 300%; }
+.h-izq, .h-der { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.h-der { align-items: flex-end; text-align: right; }
+.h-izq .tipo { align-self: flex-start; background: rgba(255, 255, 255, .22) !important; color: #fff !important; }
+.h-folio { font-size: 24px; font-family: ui-monospace, monospace; letter-spacing: -.02em; }
+.heroe small { opacity: .85; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+.h-der b { font-size: 26px; font-variant-numeric: tabular-nums; }
+.heroe .tachado { color: rgba(255, 255, 255, .75); }
+.ciclo { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.ciclo li { position: relative; display: flex; gap: 9px; align-items: center; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2, #fafafc); animation: fila .4s ease both; }
+.ciclo li.ok { border-color: #bbf7d0; background: #f0fdf4; }
+.ciclo li.mal { border-color: #fecaca; background: #fef2f2; }
+.c-ico { flex: 0 0 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #d97706; border: 2px dashed #fcd34d; }
+.ciclo li.ok .c-ico { color: #fff; background: linear-gradient(135deg, #16a34a, #22c55e); border: 0; animation: pop .5s ease both; }
+.ciclo li.mal .c-ico { color: #fff; background: linear-gradient(135deg, #dc2626, #f43f5e); border: 0; }
+.c-tx { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.c-tx b { font-size: 13px; }
+.c-tx small { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caja { transition: border-color .2s, box-shadow .2s; }
+.caja:hover { border-color: color-mix(in srgb, var(--violeta) 40%, var(--line)); box-shadow: 0 8px 20px -12px rgba(109, 93, 252, .5); }
+@keyframes fila { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fondo { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes pop { 0% { transform: scale(.4); } 70% { transform: scale(1.15); } 100% { transform: scale(1); } }
+@media (max-width: 900px) { .ciclo { grid-auto-flow: row; } }
+@media (prefers-reduced-motion: reduce) { .tabla :deep(tbody tr), .ciclo li, .heroe, .c-ico { animation: none !important; } }
 </style>

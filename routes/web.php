@@ -128,6 +128,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/pago', 'pago');
         Route::post('/pago', 'storePago')->middleware('throttle:30,1');
         Route::post('/masiva/leer', 'leerExcel')->middleware('throttle:30,1');
+        Route::get('/masiva/plantilla', 'plantilla')->middleware('throttle:30,1');
         Route::post('/', 'store')->middleware('throttle:30,1');
         Route::get('/{emitido}/pdf', 'pdf')->whereNumber('emitido');
         Route::get('/{emitido}/xml', 'xml')->whereNumber('emitido');

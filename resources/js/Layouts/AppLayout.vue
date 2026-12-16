@@ -9,6 +9,7 @@ import { ArrowRight, Building2, Check, ChevronDown, FileText, KeyRound, LogOut, 
 import InputText from 'primevue/inputtext';
 import Select from 'primevue/select';
 import AlertaDulce from '@/Components/AlertaDulce.vue';
+import CargaArchivo from '@/Components/CargaArchivo.vue';
 import Modal from '@/Components/Modal.vue';
 import Campo from '@/Components/Campo.vue';
 import Persona from '@/Components/Persona.vue';
@@ -316,6 +317,7 @@ function guardarDatos() {
 
     <Toast position="top-right" />
     <AlertaDulce />
+    <CargaArchivo />
     <Teleport to="body">
         <div v-if="empMenu" class="eb-velo" @click="empMenu = null" />
         <div v-if="empMenu" class="eb-menu" :style="{ left: empMenu.x + 'px', top: empMenu.y + 'px', width: empMenu.w + 'px' }" role="listbox" aria-label="Empresa de trabajo" @keydown="teclasEmpresa">

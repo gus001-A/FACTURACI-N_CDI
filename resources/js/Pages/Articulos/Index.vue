@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, nextTick, ref, watch } from 'vue';
 import Button from 'primevue/button';
@@ -207,10 +208,9 @@ async function validarArchivo() {
         const datos = new FormData();
         datos.append('archivo', archivo.value);
         datos.append('empresa_id', String(impEmpresa.value));
-        const xsrf = decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
-        const r = await fetch('/articulos/importar/previsualizar', { method: 'POST', body: datos, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf } });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return (errorImp.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${r.status}`);
+        const { ok, status, json: j } = await subir('/articulos/importar/previsualizar', datos, { titulo: 'Cargando catálogo de artículos' });
+        if ((j as any)?.cancelada) return;
+        if (!ok) return (errorImp.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${status}`);
         vista.value = j;
     } catch {
         errorImp.value = 'No se pudo enviar el archivo. Revisa tu conexión e inténtalo de nuevo.';

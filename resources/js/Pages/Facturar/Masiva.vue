@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { router } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import Select from 'primevue/select';
 import InputText from 'primevue/inputtext';
-import { AlertTriangle, BadgeCheck, CheckCheck, Eye, FileSpreadsheet, Info, Upload, X } from '@lucide/vue';
+import { AlertTriangle, BadgeCheck, CheckCheck, Download, Eye, FileSpreadsheet, MousePointerClick, PencilLine, Upload, UploadCloud, X } from '@lucide/vue';
 import PageHeader from '@/Components/PageHeader.vue';
 import Campo from '@/Components/Campo.vue';
 import Modal from '@/Components/Modal.vue';
@@ -57,21 +58,29 @@ const archivo = ref<HTMLInputElement>();
 const leyendo = ref(false);
 const nombreArchivo = ref('');
 const bloques = ref<Bloque[]>([]);
-async function leer(e: Event) {
+const arrastrando = ref(false);
+function leer(e: Event) {
     const f = (e.target as HTMLInputElement).files?.[0];
     (e.target as HTMLInputElement).value = '';
+    if (f) leerArchivo(f);
+}
+function soltar(e: DragEvent) {
+    arrastrando.value = false;
+    const f = e.dataTransfer?.files?.[0];
     if (!f) return;
+    if (!listo1.value) return alerta.aviso('Primero el paso 1', 'Elige el cliente y la forma de pago antes de subir el Excel.');
+    if (!/\.(xlsx|xls|csv)$/i.test(f.name)) return alerta.aviso('Archivo no válido', 'Sube un Excel (.xlsx o .xls) o un CSV.');
+    leerArchivo(f);
+}
+async function leerArchivo(f: File) {
     if (bloques.value.length && !(await alerta.confirmar('¿Reemplazar las notas?', 'Se quitan las notas leídas del archivo anterior y tus cambios.', { aceptar: 'Sí, leer el nuevo' }))) return;
     leyendo.value = true;
     const fd = new FormData();
     fd.append('archivo', f);
     try {
-        const r = await fetch('/facturar/masiva/leer', {
-            method: 'POST', body: fd, credentials: 'same-origin',
-            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '') },
-        });
-        const j = await r.json();
-        if (!r.ok) return alerta.error('No se pudo leer el archivo', j.errors?.archivo?.[0] ?? j.message ?? 'Error al leer el Excel.');
+        const { ok, status, json: j } = await subir('/facturar/masiva/leer', fd, { titulo: 'Cargando Excel de facturación masiva', exito: false });
+        if ((j as any)?.cancelada) return;
+        if (!ok) return; // el modal de carga ya explica el error
         bloques.value = j.bloques.map((b: Bloque) => ({ ...b, revisado: false }));
         nombreArchivo.value = j.archivo;
         const conAviso = bloques.value.filter((b) => b.avisos.length).length;
@@ -140,7 +149,9 @@ function timbrar() {
 
 <template>
     <div class="page libre">
-        <PageHeader titulo="Facturación masiva" desc="Una factura con varias notas a un cliente: elige el cliente y el pago, sube el Excel y revisa cada concepto." :icono="FileSpreadsheet" />
+        <PageHeader titulo="Facturación masiva" desc="Una factura con varias notas a un cliente: elige el cliente y el pago, sube el Excel y revisa cada concepto." :icono="FileSpreadsheet">
+            <a href="/facturar/masiva/plantilla"><Button severity="success" outlined><Download :size="16" /> Descargar plantilla</Button></a>
+        </PageHeader>
 
         <section class="panel bloque anim">
             <h3><span class="paso">1</span> Cliente y pago</h3>
@@ -169,8 +180,20 @@ function timbrar() {
                 <input ref="archivo" type="file" accept=".xlsx,.xls,.csv" hidden @change="leer" />
                 <Button :disabled="!listo1" :loading="leyendo" @click="archivo?.click()"><Upload :size="16" /> {{ bloques.length ? 'Leer otro Excel' : 'Subir Excel' }}</Button>
             </div>
-            <p class="muted ayuda"><Info :size="13" /> Columnas: NOTA · ESTUDIOS · PRECIO · CLAVE DE PRODUCTO/SERVICIO · CLAVE DE UNIDAD y, si quieres, OBJETO DE IMPUESTO (02 o 01; sin la columna se usa 02). Cada nota inicia con su número y el nombre; le siguen la dependencia, los estudios con precio y el TOTAL. Cada nota es un concepto; con objeto 02 su importe trae el IVA 16 % incluido.</p>
-            <p v-if="!listo1" class="muted ayuda">Primero completa el paso 1.</p>
+            <template v-if="!bloques.length">
+                <ol class="guia">
+                    <li class="g1"><span class="g-ico"><Download :size="20" /></span><b>1. Descarga la plantilla</b><small>Excel con las columnas listas, ejemplos y listas desplegables de unidad y objeto de impuesto.</small>
+                        <a href="/facturar/masiva/plantilla"><Button size="small" severity="success"><Download :size="14" /> Plantilla .xlsx</Button></a></li>
+                    <li class="g2"><span class="g-ico"><PencilLine :size="20" /></span><b>2. Llénala</b><small>Una nota por bloque: número, descripción, precio con IVA, clave SAT y unidad. Borra los ejemplos grises.</small></li>
+                    <li class="g3"><span class="g-ico"><MousePointerClick :size="20" /></span><b>3. Súbela aquí</b><small>Arrástrala al recuadro o usa «Subir Excel». Después revisas cada concepto antes de timbrar.</small></li>
+                </ol>
+                <label class="soltar" :class="{ on: arrastrando, bloqueado: !listo1 }" @dragover.prevent="arrastrando = true" @dragleave.prevent="arrastrando = false" @drop.prevent="soltar"
+                    @click.prevent="listo1 ? archivo?.click() : alerta.aviso('Primero el paso 1', 'Elige el cliente y la forma de pago antes de subir el Excel.')">
+                    <UploadCloud :size="30" class="s-ico" />
+                    <b>{{ listo1 ? 'Arrastra aquí tu Excel o haz clic para elegirlo' : 'Completa el paso 1 para subir el Excel' }}</b>
+                    <small>.xlsx, .xls o .csv · hasta 10 MB · máximo 300 notas</small>
+                </label>
+            </template>
 
             <template v-if="bloques.length">
                 <div class="kpis">
@@ -236,6 +259,25 @@ function timbrar() {
 
 <style scoped>
 .bloque { padding: 16px 20px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.guia { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.guia li { --c: #16a34a; --s: #ecfdf3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--c) 25%, var(--line));
+    background: linear-gradient(180deg, var(--s), var(--surface, #fff) 80%); animation: subir .45s cubic-bezier(.2, .8, .2, 1) both; transition: transform .2s, box-shadow .2s; }
+.guia li:hover { transform: translateY(-3px); box-shadow: 0 14px 30px -16px var(--c); }
+.guia .g2 { --c: #6d5dfc; --s: #f4f2ff; animation-delay: .08s; }
+.guia .g3 { --c: #db2777; --s: #fff1f6; animation-delay: .16s; }
+.guia small { font-size: 12.5px; color: var(--ink-3); line-height: 1.4; }
+.guia a { margin-top: auto; }
+.g-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 60%, #f59e0b)); box-shadow: 0 8px 18px -8px var(--c); }
+.soltar { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px; border: 2px dashed color-mix(in srgb, var(--violeta) 45%, var(--line)); border-radius: 18px; cursor: pointer; text-align: center;
+    background: color-mix(in srgb, var(--violeta-soft) 40%, var(--surface)); transition: all .2s; }
+.soltar:hover, .soltar.on { background: var(--violeta-soft); border-color: var(--violeta); transform: scale(1.005); }
+.soltar.on .s-ico { animation: brinca .6s ease infinite alternate; }
+.soltar.bloqueado { cursor: not-allowed; opacity: .6; }
+.soltar b { color: var(--violeta); font-size: 14px; }
+.soltar small { color: var(--ink-3); font-size: 12px; }
+.s-ico { color: var(--violeta); }
+@keyframes subir { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes brinca { to { transform: translateY(-6px); } }
 .bloque h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .paso { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--violeta); color: #fff; font-size: 12px; }
 .g4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
@@ -268,5 +310,5 @@ function timbrar() {
 .tot { margin: 12px 0 0 auto; width: 300px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .tot div { display: flex; justify-content: space-between; }
 .tot .final { border-top: 1.5px solid var(--ink); padding-top: 5px; font-size: 16px; }
-@media (max-width: 1100px) { .g4 { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1100px) { .g4 { grid-template-columns: 1fr 1fr; } .guia { grid-template-columns: 1fr; } }
 </style>

@@ -21,7 +21,13 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -35,7 +41,7 @@ class FacturarController extends Controller
     {
         $empresa = $this->empresa($request);
 
-        return Inertia::render('Facturar/Individual', Comprobante::formulario($empresa, null, false, ['factura', 'publico']));
+        return Inertia::render('Facturar/Individual', [...Comprobante::formulario($empresa, null, false, ['factura', 'publico']), 'pruebas' => config('sifac.timbrado') === 'pruebas']);
     }
 
     public function publico(Request $request): Response
@@ -79,6 +85,118 @@ class FacturarController extends Controller
      * Lee el Excel de la facturación masiva: cada bloque empieza con el número de nota y el nombre; le siguen renglones de texto
      * (p. ej. la dependencia) y renglones con precio; el renglón TOTAL, si viene, sirve para comprobar la suma. Cada bloque es un concepto.
      */
+    /**
+     * Plantilla de Excel para la facturación masiva, con los encabezados exactos que lee leerExcel(),
+     * ejemplos, listas desplegables de unidad y objeto de impuesto, instrucciones y claves comunes del SAT.
+     */
+    public function plantilla(Request $request): StreamedResponse
+    {
+        $empresa = $this->empresa($request);
+        $libro = new Spreadsheet;
+        $libro->getProperties()->setCreator('SIFAC')->setTitle('Plantilla de facturación masiva');
+        $morado = '6D5DFC';
+        $borde = ['borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E3E3EA']]]];
+
+        // ===== Hoja 1: Notas (la que se carga) =====
+        $h = $libro->getActiveSheet()->setTitle('Notas');
+        $h->setCellValue('A1', "Facturación masiva · {$empresa->nombre_corto}");
+        $h->setCellValue('A2', 'Llena una nota por bloque desde la fila 5. Borra los ejemplos antes de cargar. Consulta la hoja «Instrucciones».');
+        $h->mergeCells('A1:F1');
+        $h->mergeCells('A2:F2');
+        $h->getStyle('A1')->getFont()->setBold(true)->setSize(15)->getColor()->setRGB('2A1F7A');
+        $h->getStyle('A2')->getFont()->setItalic(true)->setSize(10)->getColor()->setRGB('6B6B76');
+        $enc = ['NOTA', 'DESCRIPCIÓN', 'PRECIO', 'CLAVE DE PRODUCTO/SERVICIO', 'CLAVE DE UNIDAD', 'OBJETO DE IMPUESTO'];
+        $h->fromArray($enc, null, 'A4');
+        $h->getStyle('A4:F4')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $morado]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER, 'wrapText' => true],
+        ]);
+        $h->getRowDimension(4)->setRowHeight(32);
+        $ejemplos = [
+            ['1001', 'Consulta médica general', 500, '85121800', 'E48', '02'],
+            ['1002', 'Paquete de laboratorio', null, '85121800', 'E48', '02'],
+            [null, 'Biometría hemática', 250, null, null, null],
+            [null, 'Química sanguínea de 6 elementos', 300, null, null, null],
+            [null, 'TOTAL', 550, null, null, null],
+            ['1003', 'Venta de mostrador', 1160, '01010101', 'ACT', '02'],
+        ];
+        $h->fromArray($ejemplos, null, 'A5', true);
+        $h->getStyle('A5:F10')->getFont()->getColor()->setRGB('8A8A96');
+        $h->getStyle('B9:C9')->getFont()->setBold(true);
+        $h->getStyle('A4:F205')->applyFromArray($borde);
+        $h->getStyle('C5:C205')->getNumberFormat()->setFormatCode('"$"#,##0.00');
+        $h->getStyle('A5:A205')->getNumberFormat()->setFormatCode('@');
+        $h->getStyle('D5:F205')->getNumberFormat()->setFormatCode('@');
+        $h->getStyle('A5:A205')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F4F2FF');
+        foreach (['A' => 12, 'B' => 46, 'C' => 14, 'D' => 26, 'E' => 18, 'F' => 22] as $c => $w) {
+            $h->getColumnDimension($c)->setWidth($w);
+        }
+        $h->freezePane('A5');
+        // Listas desplegables
+        $lista = function (string $rango, string $formula, string $titulo, string $ayuda) use ($h) {
+            $v = new DataValidation;
+            $v->setType(DataValidation::TYPE_LIST)->setErrorStyle(DataValidation::STYLE_WARNING)->setAllowBlank(true)
+                ->setShowDropDown(true)->setShowErrorMessage(true)->setShowInputMessage(true)
+                ->setPromptTitle($titulo)->setPrompt($ayuda)->setErrorTitle($titulo)->setError('Elige un valor de la lista o consulta la hoja «Claves SAT».')->setFormula1($formula);
+            $h->setDataValidation($rango, $v);
+        };
+        $nUni = count(CatalogosSat::UNIDADES);
+        $lista('E5:E205', "'Claves SAT'!\$D\$4:\$D\$".(3 + $nUni), 'Clave de unidad', 'E48 servicio, H87 pieza, ACT actividad…');
+        $lista('F5:F205', '"01,02,03,04"', 'Objeto de impuesto', '02 = sí causa IVA (lo normal). 01 = no objeto.');
+        $num = new DataValidation;
+        $num->setType(DataValidation::TYPE_DECIMAL)->setOperator(DataValidation::OPERATOR_GREATERTHANOREQUAL)->setFormula1('0')->setAllowBlank(true)
+            ->setShowErrorMessage(true)->setErrorTitle('Precio')->setError('Escribe solo el número, sin signo de pesos. El precio ya incluye IVA.')
+            ->setShowInputMessage(true)->setPromptTitle('Precio con IVA')->setPrompt('Importe que pagó el cliente, con IVA incluido.');
+        $h->setDataValidation('C5:C205', $num);
+
+        // ===== Hoja 2: Instrucciones =====
+        $i = $libro->createSheet()->setTitle('Instrucciones');
+        $pasos = [
+            ['Cómo llenar la plantilla', ''],
+            ['', ''],
+            ['Columna', 'Qué escribir'],
+            ['NOTA', 'Número o folio de la nota. Cada número nuevo empieza una nota (un concepto en la factura).'],
+            ['DESCRIPCIÓN', 'Lo que se vendió. Si la nota tiene varias partidas, escribe el nombre en la fila de la nota y cada partida abajo, sin número de nota.'],
+            ['PRECIO', 'Importe con IVA incluido, sin signo de pesos. En una nota de varias partidas, el precio va en cada partida.'],
+            ['TOTAL (opcional)', 'Al final de una nota de varias partidas escribe TOTAL en DESCRIPCIÓN y la suma en PRECIO: el sistema avisa si no cuadra.'],
+            ['CLAVE DE PRODUCTO/SERVICIO', 'Clave de 8 dígitos del catálogo del SAT (ver hoja «Claves SAT»). Va en la fila de la nota.'],
+            ['CLAVE DE UNIDAD', 'E48 para servicios, H87 para piezas, ACT para actividad. Hay lista desplegable.'],
+            ['OBJETO DE IMPUESTO', 'Opcional. 02 = sí causa IVA (si lo dejas vacío se usa 02). 01 = no objeto de impuesto.'],
+            ['', ''],
+            ['Antes de cargar', 'Borra las filas de ejemplo (grises), guarda como .xlsx y súbelo en Facturar › Facturación masiva.'],
+            ['Límites', 'Máximo 300 notas por archivo (una factura admite 300 conceptos) y 10 MB.'],
+        ];
+        $i->fromArray($pasos, null, 'A1');
+        $i->getStyle('A1')->getFont()->setBold(true)->setSize(15)->getColor()->setRGB('2A1F7A');
+        $i->getStyle('A3:B3')->applyFromArray(['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $morado]]]);
+        $i->getStyle('A4:A13')->getFont()->setBold(true);
+        $i->getStyle('A3:B10')->applyFromArray($borde);
+        $i->getStyle('B1:B13')->getAlignment()->setWrapText(true)->setVertical(Alignment::VERTICAL_TOP);
+        $i->getColumnDimension('A')->setWidth(30);
+        $i->getColumnDimension('B')->setWidth(95);
+
+        // ===== Hoja 3: Claves SAT comunes =====
+        $k = $libro->createSheet()->setTitle('Claves SAT');
+        $k->setCellValue('A1', 'Claves comunes del SAT');
+        $k->getStyle('A1')->getFont()->setBold(true)->setSize(14)->getColor()->setRGB('2A1F7A');
+        $k->fromArray(['Clave producto/servicio', 'Descripción'], null, 'A3');
+        $k->fromArray(['Clave unidad', 'Nombre'], null, 'D3');
+        $k->fromArray(collect(CatalogosSat::PRODUCTOS)->map(fn ($d, $c) => [(string) $c, $d])->values()->all(), null, 'A4', true);
+        $k->fromArray(collect(CatalogosSat::UNIDADES)->map(fn ($d, $c) => [(string) $c, $d[0]])->values()->all(), null, 'D4', true);
+        foreach (['A3:B3', 'D3:E3'] as $r) {
+            $k->getStyle($r)->applyFromArray(['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $morado]]]);
+        }
+        $k->getStyle('A4:A200')->getNumberFormat()->setFormatCode('@');
+        foreach (['A' => 24, 'B' => 70, 'C' => 4, 'D' => 14, 'E' => 34] as $c => $w) {
+            $k->getColumnDimension($c)->setWidth($w);
+        }
+
+        $libro->setActiveSheetIndex(0);
+
+        return response()->streamDownload(fn () => (new Xlsx($libro))->save('php://output'), 'Plantilla facturación masiva.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+    }
+
     public function leerExcel(Request $request): array
     {
         $this->empresa($request);

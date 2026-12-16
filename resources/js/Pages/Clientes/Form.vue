@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import Button from 'primevue/button';
@@ -143,10 +144,9 @@ async function leerConstancia(f?: File | null) {
     try {
         const datos = new FormData();
         datos.append('archivo', f);
-        const xsrf = decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
-        const r = await fetch('/clientes/constancia', { method: 'POST', body: datos, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf } });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return alerta.error('No se pudo leer la constancia', j.errors?.archivo?.[0] ?? j.message ?? `Error ${r.status}`);
+        const { ok, status, json: j } = await subir('/clientes/constancia', datos, { titulo: 'Leyendo constancia de situación fiscal', exito: 'Constancia leída: se llenaron los datos fiscales' });
+        if ((j as any)?.cancelada) return;
+        if (!ok) return; // el modal de carga ya explica el error
         leida.value = { ...(j as Constancia), archivo: f.name };
         await aplicarConstancia(j as Constancia);
     } catch {

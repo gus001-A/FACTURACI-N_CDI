@@ -7,7 +7,7 @@ import Select from 'primevue/select';
 import Textarea from 'primevue/textarea';
 import Checkbox from 'primevue/checkbox';
 import {
-    AlertTriangle, Boxes, Calculator, FileText, Info, LoaderCircle, NotebookPen, Plus, Save, Search, Settings2, Store, Trash2, UserRound, Users,
+    AlertTriangle, Boxes, Calculator, Info, LoaderCircle, NotebookPen, Plus, Save, Search, Settings2, Store, Trash2, Users,
 } from '@lucide/vue';
 import Campo from '@/Components/Campo.vue';
 import Modal from '@/Components/Modal.vue';
@@ -353,34 +353,43 @@ function reiniciar() {
     form.conceptos = [nuevoConcepto()];
     publico.value = false;
 }
-defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), serieSel, editando, total: computed(() => totales.value.total), receptor: computed(() => receptor.value), publico, conceptosN: computed(() => form.conceptos.filter((c) => c.descripcion.trim() || c.valor_unitario).length) });
+const conceptosValidos = computed(() => form.conceptos.filter((c) => c.descripcion.trim() || c.valor_unitario));
+const etiqueta = (lista: Op[], v: string | null) => (v ? lista.find((o) => o.value === v)?.label ?? v : '—');
+/** Revisión previa al timbrado, en el orden en que se captura. */
+const revision = computed(() => [
+    { ok: publico.value || !!cliente.value, txt: 'Receptor elegido', ayuda: 'Elige un cliente o cambia a «Público en general».' },
+    { ok: !faltaDato.value && (publico.value || !!cliente.value), txt: 'Código postal y régimen del receptor', ayuda: publico.value ? 'Falta el código postal de la empresa.' : 'Complétalos en el catálogo de Clientes.' },
+    { ok: !!form.uso_cfdi, txt: 'Uso del CFDI', ayuda: 'Elige para qué usará la factura el cliente.' },
+    { ok: !avisoPago.value, txt: 'Método y forma de pago', ayuda: avisoPago.value },
+    { ok: conceptosValidos.value.length > 0 && conceptosValidos.value.every((c) => (Number(c.cantidad) || 0) > 0 && (Number(c.valor_unitario) || 0) > 0), txt: 'Conceptos con cantidad e importe', ayuda: 'Cada concepto necesita cantidad y precio mayores a cero.' },
+    { ok: conceptosValidos.value.length > 0 && conceptosValidos.value.every((c) => !pendientes(c).length), txt: 'Claves del SAT de cada concepto', ayuda: 'Abre el engrane del concepto marcado en amarillo.' },
+]);
+const resumen = computed(() => ({
+    fecha: form.fecha, moneda: form.moneda, uso: etiqueta(usosValidos.value, form.uso_cfdi), metodo: etiqueta(props.catalogos.metodos, form.metodo_pago),
+    forma: etiqueta(props.catalogos.formas, form.forma_pago), conceptos: conceptosValidos.value.map((c) => ({ descripcion: c.descripcion || 'Sin descripción', cantidad: Number(c.cantidad) || 0, importe: calc(c).importe })),
+    totales: totales.value,
+}));
+defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), serieSel, editando, total: computed(() => totales.value.total), receptor: computed(() => receptor.value), publico, conceptosN: computed(() => conceptosValidos.value.length), revision, resumen });
 </script>
 
 <template>
     <div class="pf-cuerpo">
                 <!-- ===== Receptor ===== -->
-                <div class="sec">
+                <div class="sec s1">
                     <div class="sec-h">
-                        <h3><UserRound :size="16" /> Datos fiscales del receptor</h3>
+                        <h3><span class="paso">1</span><span class="h-tx">¿A quién le facturas?<small>Datos fiscales del receptor, tal como están en su constancia de situación fiscal</small></span></h3>
                         <div class="seg" role="tablist">
                             <button type="button" :class="{ on: !publico }" @click="elegirReceptor(false)"><Users :size="14" /> Cliente del catálogo</button>
                             <button type="button" :class="{ on: publico }" @click="elegirReceptor(true)"><Store :size="14" /> Público en general</button>
                         </div>
                     </div>
+                    <div class="g-cli" :class="{ pub: publico }">
                     <Campo v-if="!publico" label="Cliente" req :error="form.errors.cliente_id" info="Búscalo por nombre o por RFC. Si no está, agrégalo en Clientes.">
                         <Select v-model="form.cliente_id" :options="opClientes" option-label="label" option-value="id" filter :filter-fields="['razon_social', 'rfc', 'nombre_comercial']"
                             placeholder="Busca por nombre o RFC" empty-filter-message="Ningún cliente coincide" reset-filter-on-hide>
                             <template #option="{ option }"><span class="copt"><b>{{ option.razon_social }}</b><small class="mono">{{ option.rfc }}{{ option.nombre_comercial && option.nombre_comercial !== option.razon_social ? ` · ${option.nombre_comercial}` : '' }}</small></span></template>
                         </Select>
                     </Campo>
-                    <div class="rec">
-                        <div><span>RFC</span><b class="mono">{{ receptor.rfc || '—' }}</b></div>
-                        <div class="ancho"><span>Nombre o razón social</span><b>{{ receptor.nombre || '—' }}</b></div>
-                        <div><span>Código postal fiscal</span><b class="mono" :class="{ falta: (cliente || publico) && !receptor.cp }">{{ receptor.cp || (cliente || publico ? 'Falta' : '—') }}</b></div>
-                        <div class="ancho"><span>Régimen fiscal</span><b :class="{ falta: cliente && !receptor.regimen }">{{ receptor.regimen ? regimenTxt(receptor.regimen) : cliente ? 'Falta' : '—' }}</b></div>
-                    </div>
-                    <div v-if="faltaDato" class="banda warn"><AlertTriangle :size="15" /> {{ publico ? 'La empresa no tiene código postal registrado (lugar de expedición). Captúralo en Empresas › Datos fiscales.' : 'Al cliente le falta código postal o régimen fiscal: complétalo en Clientes antes de guardar.' }}</div>
-                    <div class="g4">
                         <Campo label="Uso CFDI" req :error="form.errors.uso_cfdi" :info="publico ? 'Público en general siempre usa S01.' : 'Solo se muestran los usos que aplican al régimen y tipo de persona del receptor.'">
                             <Select v-model="form.uso_cfdi" :options="usosValidos" option-label="label" option-value="value" filter :disabled="publico" placeholder="Elige el uso" />
                         </Campo>
@@ -390,14 +399,20 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
                             <Campo label="Año" req :error="form.errors.anio"><input class="p-inputtext p-component" v-model.number="form.anio" type="number" :min="2021" :max="new Date().getFullYear() + 1" /></Campo>
                         </template>
                     </div>
+                    <div class="rec">
+                        <div><span>RFC</span><b class="mono">{{ receptor.rfc || '—' }}</b></div>
+                        <div class="ancho"><span>Nombre o razón social</span><b>{{ receptor.nombre || '—' }}</b></div>
+                        <div><span>Código postal fiscal</span><b class="mono" :class="{ falta: (cliente || publico) && !receptor.cp }">{{ receptor.cp || (cliente || publico ? 'Falta' : '—') }}</b></div>
+                        <div class="ancho"><span>Régimen fiscal</span><b :class="{ falta: cliente && !receptor.regimen }">{{ receptor.regimen ? regimenTxt(receptor.regimen) : cliente ? 'Falta' : '—' }}</b></div>
+                    </div>
+                    <div v-if="faltaDato" class="banda warn"><AlertTriangle :size="15" /> {{ publico ? 'La empresa no tiene código postal registrado (lugar de expedición). Captúralo en Empresas › Datos fiscales.' : 'Al cliente le falta código postal o régimen fiscal: complétalo en Clientes antes de guardar.' }}</div>
                 </div>
 
-                <div v-if="esFactura" class="banda info"><Info :size="16" /> Al timbrar se asigna el folio de la serie y la factura queda en el Registro de CFDI. Puedes incluir notas de venta: quedarán como facturadas.</div>
-                <div v-else class="banda info"><Info :size="16" /> Preparación de datos pendiente de revisión fiscal y timbrado. Captura los conceptos con su clave del SAT y su tasa de IVA, o incluye las notas de venta que deseas facturar; guarda la prefactura para recuperarla después.</div>
+                <div v-if="!esFactura" class="banda info"><Info :size="16" /> Preparación de datos pendiente de revisión fiscal y timbrado. Captura los conceptos con su clave del SAT y su tasa de IVA, o incluye las notas de venta que deseas facturar; guarda la prefactura para recuperarla después.</div>
 
                 <!-- ===== Comprobante ===== -->
-                <div class="sec">
-                    <h3><FileText :size="16" /> Datos de la factura</h3>
+                <div class="sec s2">
+                    <h3><span class="paso">2</span><span class="h-tx">Datos del comprobante<small>Serie, fecha y cómo te va a pagar el cliente</small></span></h3>
                     <div class="g4">
                         <Campo label="Serie" req :error="form.errors.serie_id" :info="editando ? 'El folio no cambia al editar.' : undefined">
                             <Select v-model="form.serie_id" :options="series" option-label="serie" option-value="id" :disabled="editando">
@@ -416,10 +431,9 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
                 </div>
 
                 <!-- ===== Conceptos ===== -->
-                <div class="sec">
+                <div class="sec s3">
                     <div class="sec-h">
-                        <h3><Boxes :size="16" /> Conceptos</h3>
-                        <small class="muted" v-tooltip.top="articulos.length ? 'Escribe en la descripción para buscar en el catálogo de artículos' : ''"><Settings2 :size="12" /> claves SAT y retenciones</small>
+                        <h3><span class="paso">3</span><span class="h-tx">¿Qué le vendes?<small>{{ articulos.length ? 'Escribe en la descripción para buscar en tu catálogo; el engrane abre la clave del SAT y las retenciones' : 'Descripción, cantidad y precio; el engrane abre la clave del SAT y las retenciones' }}</small></span></h3>
                         <span style="flex: 1" />
                         <label class="con-iva"><Checkbox v-model="conIva" binary input-id="con-iva" /> <span>Precios con IVA incluido</span></label>
                         <Button size="small" severity="secondary" outlined type="button" :disabled="!notas.length" v-tooltip.top="notas.length ? '' : 'No hay notas de venta vigentes sin prefactura'" @click="abrirNotas">
@@ -479,11 +493,11 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
                 </div>
 
                 <!-- ===== Totales ===== -->
-                <div class="pie-g">
-                    <Campo label="Observaciones internas" info="No se imprimen como parte del CFDI; quedan en la prefactura para quien la revise." :error="form.errors.observaciones">
+                <div class="pie-g" :class="{ solo: esFactura }">
+                    <Campo label="Observaciones internas" :info="esFactura ? 'No se imprimen en la factura; solo las ve tu equipo.' : 'No se imprimen como parte del CFDI; quedan en la prefactura para quien la revise.'" :error="form.errors.observaciones">
                         <Textarea v-model="form.observaciones" rows="5" maxlength="2000" auto-resize placeholder="Aclaraciones para la revisión, referencias de pago, pendientes…" />
                     </Campo>
-                    <div class="tot">
+                    <div v-if="!esFactura" class="tot">
                         <div><span>Subtotal</span><b>{{ dinero(totales.subtotal) }}</b></div>
                         <div v-if="totales.descuento"><span>Descuento</span><b>−{{ dinero(totales.descuento) }}</b></div>
                         <div><span>Traslado IVA tasa 0.160000</span><b>{{ dinero(totales.iva16) }}</b></div>
@@ -613,19 +627,36 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
 
 <style scoped>
 .pf-cuerpo { display: flex; flex-direction: column; gap: 18px; padding: 2px 2px 6px; }
-.sec { display: flex; flex-direction: column; gap: 12px; }
-.sec h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; margin: 0; }
+.sec { --c: var(--violeta); --c2: #a78bfa; --suave: #f4f2ff; position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 18px 22px; border: 1px solid var(--line); border-radius: 18px;
+    background: linear-gradient(180deg, var(--suave), var(--surface, #fff) 90px); overflow: hidden; transition: box-shadow .25s, transform .25s, border-color .25s;
+    animation: subir .45s cubic-bezier(.2, .8, .2, 1) both; }
+.sec::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: linear-gradient(180deg, var(--c), var(--c2)); }
+.sec:hover, .sec:focus-within { box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--c) 45%, transparent); border-color: color-mix(in srgb, var(--c) 35%, var(--line)); }
+.sec.s2 { --c: #0d9488; --c2: #22d3ee; --suave: #ecfdf9; animation-delay: .07s; }
+.sec.s3 { --c: #db2777; --c2: #f59e0b; --suave: #fff1f6; animation-delay: .14s; }
+.sec :deep(.p-select:focus-within), .sec :deep(.p-inputtext:focus) { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+@keyframes subir { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes latido { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 45%, transparent); } 50% { box-shadow: 0 0 0 7px transparent; } }
+.g-cli { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.g-cli.pub { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sec h3 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; margin: 0; }
+.paso { display: inline-grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 10px; background: linear-gradient(135deg, var(--c), var(--c2)); color: #fff; font-size: 14px; font-weight: 800;
+    box-shadow: 0 6px 14px -6px var(--c); animation: latido 2.6s ease-in-out infinite; }
+.h-tx { display: flex; flex-direction: column; line-height: 1.2; }
+.h-tx small { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-top: 2px; }
 .sec h3 .lucide { color: var(--violeta); }
 .sec-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sec-h small { font-size: 12px; display: inline-flex; align-items: center; gap: 3px; }
 .seg { margin-left: auto; display: inline-flex; padding: 3px; border-radius: 11px; background: var(--surface-3); gap: 2px; }
 .seg button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink-3); cursor: pointer; }
-.seg button.on { background: #fff; color: var(--violeta); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+.seg button { transition: background .2s, color .2s, box-shadow .2s; }
+.seg button.on { background: linear-gradient(135deg, var(--violeta), #a855f7); color: #fff; box-shadow: 0 4px 12px -4px var(--violeta); }
 .copt { display: flex; flex-direction: column; line-height: 1.25; }
 .copt small { color: var(--ink-3); font-size: 11.5px; }
 .rec { display: grid; grid-template-columns: 1fr 2fr 1fr 2fr; gap: 1px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--line); }
-.rec > div { background: var(--surface-2); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rec span { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); font-weight: 650; }
+.rec > div { background: var(--surface, #fff); padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; transition: background .3s; }
+.rec > div:hover { background: var(--suave); }
+.rec span { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--c); font-weight: 700; }
 .rec b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec b.falta { color: var(--bad); }
 .g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -641,7 +672,7 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
 
 .conc { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .conc table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
-.conc th { background: var(--surface-2); text-align: left; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: 8px; border-bottom: 1px solid var(--line); }
+.conc th { background: var(--suave); text-align: left; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: 8px; border-bottom: 1px solid var(--line); }
 .conc td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .conc tbody tr:last-child td { border-bottom: 0; }
 .conc th.num, .conc td.num { text-align: right; }
@@ -652,6 +683,8 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
 .conc input:focus, .conc .sel:focus { border-color: var(--violeta); background: var(--surface); box-shadow: 0 0 0 3px var(--violeta-soft); }
 .conc input.num { text-align: right; }
 .conc tr.mal td { background: #fff7f7; }
+.conc tbody tr { animation: subir .3s ease both; transition: background .2s; }
+.conc tbody tr:hover td { background: color-mix(in srgb, var(--suave) 70%, transparent); }
 .conc td.imp { font-weight: 650; padding: 11px 10px 0 0; font-variant-numeric: tabular-nums; }
 .conc td.imp small { display: block; font-weight: 500; font-size: 11px; color: var(--ink-3); }
 .noobj { display: block; padding: 11px 4px 0; font-size: 12px; }
@@ -673,6 +706,7 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
 .fil-acc .quitar:hover { background: var(--bad-soft); color: var(--bad); }
 
 .pie-g { display: grid; grid-template-columns: 1fr 360px; gap: 16px; align-items: start; }
+.pie-g.solo { grid-template-columns: 1fr; padding: 16px 20px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(180deg, #fffbeb, var(--surface, #fff) 70px); animation: subir .45s .2s cubic-bezier(.2, .8, .2, 1) both; }
 .pie-g :deep(textarea) { width: 100%; }
 .tot { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .tot > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 7px 14px; font-size: 12.5px; border-bottom: 1px dashed var(--line); }
@@ -729,7 +763,7 @@ defineExpose({ guardar, reiniciar, procesando: computed(() => form.processing), 
 .nts-op small { color: var(--ink-3); font-weight: 400; }
 .gira { animation: gira 1s linear infinite; color: var(--violeta); }
 @keyframes gira { to { transform: rotate(360deg); } }
-@media (max-width: 1100px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rec { grid-template-columns: 1fr 1fr; } .pie-g { grid-template-columns: 1fr; } .span3 { grid-column: span 2; } }
+@media (max-width: 1100px) { .g-cli, .g-cli.pub { grid-template-columns: 1fr 1fr; } .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rec { grid-template-columns: 1fr 1fr; } .pie-g { grid-template-columns: 1fr; } .span3 { grid-column: span 2; } }
 </style>
 
 <style>

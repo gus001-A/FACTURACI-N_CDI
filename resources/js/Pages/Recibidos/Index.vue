@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { router, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import Button from 'primevue/button';
@@ -114,10 +115,9 @@ async function validar() {
     try {
         const datos = new FormData();
         archivos.value.forEach((f) => datos.append('archivos[]', f));
-        const xsrf = decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
-        const r = await fetch('/recibidos/previsualizar', { method: 'POST', body: datos, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf } });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return (errorCarga.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${r.status}`);
+        const { ok, status, json: j } = await subir('/recibidos/previsualizar', datos);
+        if ((j as any)?.cancelada) return;
+        if (!ok) return (errorCarga.value = (Object.values(j.errors ?? {}).flat()[0] as string) ?? j.message ?? `Error ${status}`);
         vista.value = j;
         verSituacion.value = 'todas';
     } catch {

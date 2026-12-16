@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { subir } from '@/carga';
 import { onMounted, ref } from 'vue';
 import Button from 'primevue/button';
 import { FileSearch, FileUp, Info, LoaderCircle, X } from '@lucide/vue';
@@ -21,12 +22,9 @@ async function leer(f?: File | null) {
     const fd = new FormData();
     fd.append('archivo', f);
     try {
-        const r = await fetch('/visor/leer', {
-            method: 'POST', body: fd, credentials: 'same-origin',
-            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '') },
-        });
-        const j = await r.json();
-        if (!r.ok) return alerta.error('No se pudo leer el XML', j.errors?.archivo?.[0] ?? j.message ?? 'Revisa que sea un CFDI timbrado.');
+        const { ok, status, json: j } = await subir('/visor/leer', fd, { titulo: 'Leyendo el XML', exito: 'CFDI leído' });
+        if ((j as any)?.cancelada) return;
+        if (!ok) return; // el modal de carga ya explica el error
         leido.value = j;
     } catch {
         alerta.error('No se pudo leer el XML', 'Revisa tu conexión e inténtalo de nuevo.');

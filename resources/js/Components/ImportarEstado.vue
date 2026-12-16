@@ -5,6 +5,7 @@
  * 2) vista previa: encabezados reconocidos (importación genérica, cualquier banco), validación y movimientos nuevos / ya importados / con error;
  * 3) confirmar: solo se agregan los nuevos; los ya importados conservan su conciliación.
  */
+import { subir } from '@/carga';
 import { router } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
@@ -70,10 +71,9 @@ const dinero = (n: number) => n.toLocaleString('es-MX', { style: 'currency', cur
 async function enviar(datos: FormData) {
     leyendo.value = true;
     try {
-        const xsrf = decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
-        const r = await fetch('/conciliacion/previsualizar', { method: 'POST', body: datos, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf } });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return alerta.error('No se pudo leer el archivo', Object.values(j.errors ?? {}).flat()[0] as string ?? j.message ?? `Error ${r.status}`);
+        const { ok, status, json: j } = await subir('/conciliacion/previsualizar', datos, { titulo: 'Cargando estado de cuenta' });
+        if ((j as any)?.cancelada) return;
+        if (!ok) return; // el modal de carga ya explica el error
         vista.value = j;
         filtro.value = j.resumen.diferencias ? 'diferencias' : j.resumen.errores ? 'errores' : 'todos';
     } catch {

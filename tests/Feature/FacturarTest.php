@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
@@ -124,6 +125,24 @@ class FacturarTest extends TestCase
         $this->actingAs($super)->post("/emitidos/{$c->id}/cancelar", ['motivo' => '02', 'resultado' => 'cancelado'])->assertSessionHas('success');
         $this->assertNull($nota->fresh()->cfdi_emitido_id);
         $this->actingAs($super)->post('/facturar', $datos)->assertSessionHas('factura');
+    }
+
+    public function test_plantilla_masiva_se_lee_tal_cual(): void
+    {
+        $super = $this->usuario('super@sifac.mx');
+        $r = $this->actingAs($super)->get('/facturar/masiva/plantilla');
+        $r->assertOk()->assertDownload();
+        $ruta = tempnam(sys_get_temp_dir(), 'pla').'.xlsx';
+        file_put_contents($ruta, $r->streamedContent());
+        $this->assertSame(['Notas', 'Instrucciones', 'Claves SAT'], IOFactory::load($ruta)->getSheetNames());
+
+        // La plantilla con sus ejemplos se puede subir directo: 3 notas, la de varias partidas cuadra con su TOTAL
+        $j = $this->actingAs($super)->post('/facturar/masiva/leer', ['archivo' => new UploadedFile($ruta, 'plantilla.xlsx', null, null, true)], ['Accept' => 'application/json'])->assertOk()->json();
+        @unlink($ruta);
+        $this->assertSame(['1001', '1002', '1003'], array_column($j['bloques'], 'nota'));
+        $this->assertSame([500.0, 550.0, 1160.0], array_map('floatval', array_column($j['bloques'], 'importe')));
+        $this->assertSame([[], [], []], array_column($j['bloques'], 'avisos'));
+        $this->assertSame(2, $j['bloques'][1]['partidas']);
     }
 
     public function test_masiva_desde_excel(): void
